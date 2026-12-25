@@ -1,7 +1,3 @@
-# MIG-2318: idempotent bulk import
-
-A small HTTP service that receives clients (pet owners) and patients (animals) in batches. The same records can be sent any number of times, one after another or in parallel, and each one is stored once.
-
 ## Run it
 
 **Install first:** a JDK, version 21 or newer. Nothing else is needed, but the first run downloads Maven and the libraries, so it needs internet access.
@@ -52,7 +48,7 @@ Results are in the order the records were sent.
 
 ## Design decisions
 
-**The database prevents duplicates, not the application.** Both tables have `UNIQUE (clinic_id, source_id)`. Checking whether a record exists and then inserting it is a race: two workers can both see "not there" and both insert. The service always inserts first, with `ON CONFLICT DO NOTHING`, and looks at whether a row was added. This also holds if several copies of the service share the database.
+**The database prevents duplicates, not the application. Checking whether a record exists and then inserting it is a race (search before create): two workers can both see "not there" and both insert. The service always inserts first, with `ON CONFLICT DO NOTHING`, and looks at whether a row was added. This also holds if several copies of the service share the database.
 
 **Records are recognised by their legacy id, not by a request id.** After a crash, the tool may group the same records into different batches, which a key per request would miss. Email is not used because it is optional and family members can share one.
 
@@ -94,14 +90,42 @@ The tests use real HTTP and a database file on disk.
 
 1. **Existing data.** Records migrated before this fix need their `source_id` linked, or the first rerun for those clinics would create them again. This includes the duplicates that were merged by hand: both old ids must point to the record that was kept.
 2. **Applying changes from deltas:** an explicit update operation, with a version or timestamp from the legacy system so that old data cannot replace new.
-3. **Authentication**, with each caller limited to its own clinics.
-4. **PostgreSQL.** SQLite allows one writer at a time, which is fine for a prototype. The same SQL approach works there.
-5. **Monitoring:** counts of created, existing, differing and failed records per run, so problems show up before the clinic opens.
+3. **Monitoring:** counts of created, existing, differing and failed records per run, so problems show up before the clinic opens.
 
 ## How I used AI tools
 
-_TODO_
+Ai Usage - Claude code
+
+1- plan out what to do. First use sonnet in a standalone terminal instance to get a rough idea how my initial prompt is understood by sonnet, by asking to draft a rough plan outlining the task, the requirements, my choice of using java.
+2- Refine prompt if it looks like some details need to be added, or scope and outcome was not clearly defined by me
+3- Once initial prompt looks good to me, start a project in Intelij, and switch to the Claude instance I will actually be using and using Opus draft the actual plan and review what Claude drafted up.
+4- Once plan is approved by me, I proceed with initial implementation
+5- review/ test written code, then clarify/ update what I don't like or am clear on (had to debug a config issues as Maven and Gradle were set to SDK21, but Intelij build was stuck on 20)
+
+## What I would do next/left out
+
+As mentioned above this does not allow updating data in case old batches come later, so an option/way to force an update if it is intended would be a good addition. 
+Look into a safe retry mechanism, or a way to check job status after the fact. ie generate a jobId that can be checked
 
 ## Part 2: written reply
 
-_TODO_
+Hi Data Migration team!
+
+We've developed and deployed a fix for when the migration tool loses it's connection.
+
+In short the changes are as follows:
+
+For call failures and what the tool get's back.
+If the whole request fails to go though you get a 400 or 413 error and nothing is imported, if the connection drops halfway though you can't get a response at all due to no connection, and some or all of the records may already be saved, but with the new implementation it's save to resend the batch and you will get updated status for the records. This ties in with what rerunning the batch does now.
+If one records fails of the batch you will get a 200 response with details contained in the result details.
+
+If you rerun the batch
+Nothing is duplicated, the check is done at the database level on records themselves so connection does not matter after it reaches the DB. If a record already exists you will get a already_exists error with the id. And if data was changed, we keep the first version of the data, list what fields were changed, and they they can be taken up separately to update if needed.
+
+Will the notification be lost?
+Yes it can be lost. Since the notification is sent after records is saved, if the send fails, no notification would be triggered. Depending on if notifications are send only for new records, since the records now exists, rerunning may not trigger a notification. A potential future improvement for this case would be to add a field to be populated with the record creations for notifications that would address this issue. This would need to be taken up separately to confirm system behavior.
+
+
+## Part 3: Out of Scope
+Slowing down- We can implement a retry mechanism, with exponential backoff in case of repeated errors
+Reporting progress across a run that takes days - If the migration tool creates a jobId per job, we can add an endpoint to check status based on this. Or if wanted we can offer a webhook approach and trigger a notification on completion
