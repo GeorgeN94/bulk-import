@@ -48,7 +48,7 @@ Results are in the order the records were sent.
 
 ## Design decisions
 
-**The database prevents duplicates, not the application. Checking whether a record exists and then inserting it is a race (search before create): two workers can both see "not there" and both insert. The service always inserts first, with `ON CONFLICT DO NOTHING`, and looks at whether a row was added. This also holds if several copies of the service share the database.
+**The database prevents duplicates, not the application.** Checking whether a record exists and then inserting it is a race (search before create): two workers can both see "not there" and both insert. The service always inserts first, with `ON CONFLICT DO NOTHING`, and looks at whether a row was added. This also holds if several copies of the service share the database.
 
 **Records are recognised by their legacy id, not by a request id.** After a crash, the tool may group the same records into different batches, which a key per request would miss. Email is not used because it is optional and family members can share one.
 
@@ -100,7 +100,7 @@ Ai Usage - Claude code
 2- Refine prompt if it looks like some details need to be added, or scope and outcome was not clearly defined by me
 3- Once initial prompt looks good to me, start a project in Intelij, and switch to the Claude instance I will actually be using and using Opus draft the actual plan and review what Claude drafted up.
 4- Once plan is approved by me, I proceed with initial implementation
-5- review/ test written code, then clarify/ update what I don't like or am clear on (had to debug a config issues as Maven and Gradle were set to SDK21, but Intelij build was stuck on 20)
+5- review/ test written code, then clarify/ update what I don't like or am not clear on (had to debug a config issues as Maven was set to SDK21, but Intelij build was stuck on 20)
 
 ## What I would do next/left out
 
@@ -111,21 +111,22 @@ Look into a safe retry mechanism, or a way to check job status after the fact. i
 
 Hi Data Migration team!
 
-We've developed and deployed a fix for when the migration tool loses it's connection.
+We've developed and deployed a fix for when the migration tool loses its connection.
 
 In short the changes are as follows:
 
-For call failures and what the tool get's back.
-If the whole request fails to go though you get a 400 or 413 error and nothing is imported, if the connection drops halfway though you can't get a response at all due to no connection, and some or all of the records may already be saved, but with the new implementation it's save to resend the batch and you will get updated status for the records. This ties in with what rerunning the batch does now.
-If one records fails of the batch you will get a 200 response with details contained in the result details.
+For call failures and what the tool gets back.
+If the whole request fails to go through you get a 400 or 413 error and nothing is imported, if the connection drops halfway through you can't get a response at all due to no connection, and some or all of the records may already be saved, but with the new implementation it's safe to resend the batch, and you will get updated status for the records. This ties in with what rerunning the batch does now.
+If one record fails of the batch you will get a 200 response with details contained in the result details.
 
 If you rerun the batch
-Nothing is duplicated, the check is done at the database level on records themselves so connection does not matter after it reaches the DB. If a record already exists you will get a already_exists error with the id. And if data was changed, we keep the first version of the data, list what fields were changed, and they they can be taken up separately to update if needed.
+Nothing is duplicated, the check is done at the database level on records themselves so connection does not matter after it reaches the DB. If a record already exists you will get an `already_exists` response with the id. And if data was changed, we keep the first version of the data, list what fields were changed, and they can be taken up separately to update if needed.
 
 Will the notification be lost?
-Yes it can be lost. Since the notification is sent after records is saved, if the send fails, no notification would be triggered. Depending on if notifications are send only for new records, since the records now exists, rerunning may not trigger a notification. A potential future improvement for this case would be to add a field to be populated with the record creations for notifications that would address this issue. This would need to be taken up separately to confirm system behavior.
+It can be lost. If the notification is sent after the record is saved, if the send fails, no notification would be triggered. Depending on if notifications are sent only for new records, since the records now exists, rerunning may not trigger a notification. A potential future improvement for this case would be to add a field to be populated with the record creations for notifications, and a job to check and send as needed that would address this issue. This would need to be taken up separately to confirm system behavior to be able to properly confirm this.
 
 
 ## Part 3: Out of Scope
-Slowing down- We can implement a retry mechanism, with exponential backoff in case of repeated errors
+Slowing down - We can implement a retry mechanism based on 429 and Retry-After header, with exponential backoff in case of repeated errors
 Reporting progress across a run that takes days - If the migration tool creates a jobId per job, we can add an endpoint to check status based on this. Or if wanted we can offer a webhook approach and trigger a notification on completion
+Owners arriving after their patients - Currently it fails with owner not found, and we save the rest of the batch, so the clinic can respond based on the response of from the job and retry for those. Resending the patient after owner exists, creates it. if owner arrives late, we could store in a separate table with a status such as waiting for owner, and have a job that creates patient when owner arrives.
